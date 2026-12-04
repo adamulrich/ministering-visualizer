@@ -14,7 +14,7 @@ const state = {
   workbookLoaded: false,
   baseline: null,
   isDirty: false,
-  filters: { search: "", district: "all", households: [], householdsAny: true, sort: "name" },
+  filters: { search: "", district: "all", households: [], householdsAny: true, sort: "name", collapseHouseholds: false },
   nextId: 1,
 };
 let activeDrag = null;
@@ -55,6 +55,7 @@ const els = {
   ministerSearch: $("minister-search"),
   householdSearch: $("household-search"),
   householdAssignFilter: $("household-assign-filter"),
+  collapseHouseholds: $("collapse-households"),
   startingPdfButton: $("starting-pdf-button"),
   startingPdfInput: $("starting-pdf-input"),
   startingPdfStatus: $("starting-pdf-status"),
@@ -306,10 +307,11 @@ function renderDiagram() {
 function routeHtml(route) {
   const sortedHouseholds = [...route.households].sort((a, b) => state.filters.sort === "needs" ? Number(b.highNeeds) - Number(a.highNeeds) || normalize(a.name).localeCompare(normalize(b.name)) : normalize(a.name).localeCompare(normalize(b.name)));
   const locked = route.locked;
+  const householdSection = state.filters.collapseHouseholds ? "" : `<div class="route-section-label"><span>Households</span><span>${route.households.length} assigned</span></div><div class="household-column-head"><span></span><span>Household</span><span>assign</span><span></span></div><div class="route-drop" data-route-drop="${esc(route.id)}" data-route-id="${esc(route.id)}" data-drop-kind="household">${sortedHouseholds.map((household) => personHtml(household, "household", { route: true, showMove: true })).join("")}</div>`;
   return `<article class="route-card ${locked ? "is-locked" : ""}" draggable="${locked ? "false" : "true"}" data-route-id="${esc(route.id)}">
     <div class="route-head"><div class="route-label"><span class="route-grip">⋮⋮</span><div><div class="route-name">${esc(route.name)}</div><div class="route-sub">${route.ministers.length} ministers · ${route.households.length} households</div></div></div><div class="route-actions"><button class="button-icon route-notes-button ${route.notes ? "has-notes" : ""}" title="${route.notes ? "Edit route notes" : "Add route notes"}" aria-label="${route.notes ? "Edit route notes" : "Add route notes"}" data-action="route-notes" data-route-id="${esc(route.id)}">📝</button><button class="button-icon" title="View route map" data-action="route-map" data-route-id="${esc(route.id)}">🗺️</button><button class="button-icon lock-button ${locked ? "is-locked" : ""}" title="${locked ? "Unlock route" : "Lock route"}" data-action="toggle-lock" data-route-id="${esc(route.id)}"><span class="lock-glyph" aria-hidden="true"></span></button><button class="button-icon" title="Dissolve route" data-action="dissolve" data-route-id="${esc(route.id)}">⊗</button></div></div>
     ${route.notes ? `<div class="route-note-preview" title="${esc(route.notes)}"><span aria-hidden="true">📝</span>${esc(route.notes)}</div>` : ""}
-    <div class="route-body"><div class="route-section-label"><span>Ministers</span><span>${locked ? "locked" : "drag to move"}</span></div><div class="route-drop" data-route-drop="${esc(route.id)}" data-route-id="${esc(route.id)}" data-drop-kind="minister">${route.ministers.map((person) => personHtml(person, "minister", { route: true, showMove: true })).join("")}</div><div class="route-section-label"><span>Households</span><span>${route.households.length} assigned</span></div><div class="household-column-head"><span></span><span>Household</span><span>assign</span><span></span></div><div class="route-drop" data-route-drop="${esc(route.id)}" data-route-id="${esc(route.id)}" data-drop-kind="household">${sortedHouseholds.map((household) => personHtml(household, "household", { route: true, showMove: true })).join("")}</div></div>
+    <div class="route-body"><div class="route-section-label"><span>Ministers</span><span>${locked ? "locked" : "drag to move"}</span></div><div class="route-drop" data-route-drop="${esc(route.id)}" data-route-id="${esc(route.id)}" data-drop-kind="minister">${route.ministers.map((person) => personHtml(person, "minister", { route: true, showMove: true })).join("")}</div>${householdSection}</div>
   </article>`;
 }
 
@@ -882,7 +884,7 @@ function restoreSavedState(savedState) {
   state.bucketPanels = { minister: false, household: false, ...(savedState.bucketPanels || {}) };
   state.bucketFilters = { householdAssign: "all", ...(savedState.bucketFilters || {}) };
   const savedFilters = savedState.filters || {};
-  state.filters = { search: "", district: "all", households: [], householdsAny: true, sort: "name", ...savedFilters };
+  state.filters = { search: "", district: "all", households: [], householdsAny: true, sort: "name", collapseHouseholds: false, ...savedFilters };
   state.filters.households = householdFilterValues(state.filters.households);
   if (!("householdsAny" in savedFilters)) state.filters.householdsAny = !state.filters.households.length;
   state.baseline = savedState.baseline?.districts ? {
@@ -892,6 +894,7 @@ function restoreSavedState(savedState) {
   els.search.value = state.filters.search;
   syncHouseholdFilterControl();
   els.householdSort.value = state.filters.sort;
+  els.collapseHouseholds.checked = Boolean(state.filters.collapseHouseholds);
   els.householdAssignFilter.value = state.bucketFilters.householdAssign;
   state.pdfLoaded = state.districts.length > 0;
   state.isDirty = false;
@@ -1131,38 +1134,48 @@ function comparisonRouteScore(baseEntry, currentEntry) {
   const baseRoute = baseEntry.route;
   const currentRoute = currentEntry.route;
   let score = 0;
-  if (clean(baseRoute.id) && clean(baseRoute.id) === clean(currentRoute.id)) score += 10000;
-  if (normalize(baseRoute.name) && normalize(baseRoute.name) === normalize(currentRoute.name)) score += 500;
-  if (normalize(baseEntry.district.name) === normalize(currentEntry.district.name)) score += 4;
+  let identityScore = 0;
+  if (clean(baseRoute.id) && clean(baseRoute.id) === clean(currentRoute.id)) { score += 10000; identityScore += 10000; }
   const ministerNames = new Set(currentRoute.ministers.map((item) => normalize(item.name)).filter(Boolean));
-  score += baseRoute.ministers.filter((item) => ministerNames.has(normalize(item.name))).length * 100;
+  const sharedMinisters = baseRoute.ministers.filter((item) => ministerNames.has(normalize(item.name))).length;
+  const sameMinisterSet = sharedMinisters > 0 && sharedMinisters === baseRoute.ministers.length && sharedMinisters === currentRoute.ministers.length;
+  if (sameMinisterSet) { score += 10000; identityScore += 10000; }
+  score += sharedMinisters * 1000;
+  identityScore += sharedMinisters * 1000;
   const currentHouseholdKeys = new Set(currentRoute.households.flatMap((item) => comparisonItemKeys(item, "household")));
-  score += baseRoute.households.filter((item) => comparisonItemKeys(item, "household").some((key) => currentHouseholdKeys.has(key))).length * 12;
+  const sharedHouseholds = baseRoute.households.filter((item) => comparisonItemKeys(item, "household").some((key) => currentHouseholdKeys.has(key))).length;
+  score += sharedHouseholds * 100;
+  identityScore += sharedHouseholds * 100;
+  if (normalize(baseRoute.name) && normalize(baseRoute.name) === normalize(currentRoute.name)) { score += 25; identityScore += 25; }
+  if (!identityScore) return 0;
+  if (normalize(baseEntry.district.name) === normalize(currentEntry.district.name)) score += 5;
   return score;
 }
 
 function buildComparisonRoutePairs(baselineDistricts, currentDistricts) {
   const currentEntries = comparisonRouteEntries(currentDistricts);
+  const baselineEntries = comparisonRouteEntries(baselineDistricts);
   const usedCurrent = new Set();
+  const usedBaseline = new Set();
   const pairs = [];
-  comparisonRouteEntries(baselineDistricts).forEach((baseEntry) => {
-    let best = null;
-    let bestScore = 0;
-    currentEntries.forEach((currentEntry, index) => {
-      if (usedCurrent.has(index)) return;
-      const score = comparisonRouteScore(baseEntry, currentEntry);
-      if (score > bestScore) { best = { ...currentEntry, index }; bestScore = score; }
-    });
-    if (best && bestScore > 0) {
-      usedCurrent.add(best.index);
-      pairs.push({ id: `pair-${pairs.length + 1}`, baseline: baseEntry, current: best });
-    } else pairs.push({ id: `pair-${pairs.length + 1}`, baseline: baseEntry, current: null });
+  const candidates = [];
+  baselineEntries.forEach((baseEntry, baseIndex) => currentEntries.forEach((currentEntry, currentIndex) => {
+    const score = comparisonRouteScore(baseEntry, currentEntry);
+    if (score > 0) candidates.push({ baseEntry, baseIndex, currentEntry, currentIndex, score });
+  }));
+  candidates.sort((left, right) => right.score - left.score);
+  candidates.forEach((candidate) => {
+    if (usedBaseline.has(candidate.baseIndex) || usedCurrent.has(candidate.currentIndex)) return;
+    usedBaseline.add(candidate.baseIndex);
+    usedCurrent.add(candidate.currentIndex);
+    pairs.push({ id: `pair-${pairs.length + 1}`, baseline: candidate.baseEntry, current: { ...candidate.currentEntry, index: candidate.currentIndex } });
   });
+  baselineEntries.forEach((baseEntry, index) => { if (!usedBaseline.has(index)) pairs.push({ id: `pair-${pairs.length + 1}`, baseline: baseEntry, current: null }); });
   currentEntries.forEach((currentEntry, index) => { if (!usedCurrent.has(index)) pairs.push({ id: `pair-${pairs.length + 1}`, baseline: null, current: { ...currentEntry, index } }); });
   return pairs;
 }
 
-function comparisonItemScore(baseEntry, currentEntry, kind) {
+function comparisonItemScore(baseEntry, currentEntry, kind, currentEntries = []) {
   const baseItem = baseEntry.item;
   const currentItem = currentEntry.item;
   if (baseEntry.kind !== kind || currentEntry.kind !== kind) return 0;
@@ -1170,14 +1183,18 @@ function comparisonItemScore(baseEntry, currentEntry, kind) {
   const currentKeys = new Set(comparisonItemKeys(currentItem, kind));
   const shared = baseKeys.filter((key) => currentKeys.has(key));
   if (!shared.length) return 0;
-  let score = shared.length;
-  if (normalize(baseItem.name) && normalize(baseItem.name) === normalize(currentItem.name)) score += 1000;
-  if (normalize(baseItem.address) && normalize(baseItem.address) === normalize(currentItem.address)) score += 300;
+  let score = shared.filter((key) => !key.startsWith("name:")).length * 100;
+  const sameName = normalize(baseItem.name) && normalize(baseItem.name) === normalize(currentItem.name);
+  const sameAddress = normalize(baseItem.address) && normalize(baseItem.address) === normalize(currentItem.address);
+  if (sameName) score += 1000;
+  if (sameAddress) score += 5000;
   if (kind === "household") {
     const baseMembers = (baseItem.members || []).map((member) => normalize(member.name)).filter(Boolean).sort().join("|");
     const currentMembers = (currentItem.members || []).map((member) => normalize(member.name)).filter(Boolean).sort().join("|");
-    if (baseMembers && baseMembers === currentMembers) score += 700;
+    if (baseMembers && baseMembers === currentMembers) score += 7000;
   }
+  const duplicateName = sameName && currentEntries.filter((entry) => entry.kind === kind && normalize(entry.item.name) === normalize(baseItem.name)).length > 1;
+  if (duplicateName && !sameAddress && !(kind === "household" && baseItem.members?.length && currentItem.members?.length && baseItem.members.map((member) => normalize(member.name)).sort().join("|") === currentItem.members.map((member) => normalize(member.name)).sort().join("|"))) return 0;
   return score;
 }
 
@@ -1197,6 +1214,17 @@ function comparisonPersonLabel(entry) {
   return entry.kind === "household" ? (entry.item.name || householdFirstNamesDisplay(entry.item)) : (entry.item.name || "Unnamed minister");
 }
 
+function comparisonActionName(item, kind) {
+  const householdName = clean(item?.name) || "Unnamed household";
+  if (kind !== "household") return householdName;
+  const firstNames = [...new Set((item?.members || []).map(givenNameDisplay).filter(Boolean))];
+  const firstNameText = firstNames.join(", ") || givenNameDisplay(householdName);
+  if (!firstNameText) return householdName;
+  const normalizedHouseholdName = normalize(householdName).replace(/[,.;]/g, " ");
+  const alreadyIncluded = firstNames.length > 0 && firstNames.every((name) => normalizedHouseholdName.includes(normalize(name)));
+  return alreadyIncluded ? householdName : `${householdName} (${firstNameText})`;
+}
+
 function buildComparison() {
   if (!state.baseline?.districts?.length) return { actions: [], pairs: [], summary: { moves: 0, adds: 0, removes: 0, routes: 0 }, missingBaseline: true };
   const baselineEntries = comparisonEntityEntries(state.baseline.districts);
@@ -1209,19 +1237,20 @@ function buildComparison() {
   });
   const usedCurrent = new Set();
   const actions = [];
-  const addAssignmentAction = (kind, item, from, to, action) => {
+  const addAssignmentAction = (kind, item, from, to, action, identityItem = item) => {
     const subject = kind === "household" ? "Household" : "Minister";
     const name = item.name || "Unnamed";
+    const displayName = comparisonActionName(item, kind);
     const prefix = action === "move" ? "Move" : action === "add" ? "Add" : "Remove";
-    const text = action === "move" ? `${prefix} ${subject.toLowerCase()} ${name} from ${from} to ${to}.` : action === "add" ? `${prefix} ${subject.toLowerCase()} ${name} to ${to}.` : `${prefix} ${subject.toLowerCase()} ${name} from ${from}.`;
-    actions.push({ type: action, kind, name, from, to, text });
+    const text = action === "move" ? `${prefix} ${subject.toLowerCase()} ${displayName} from ${from} to ${to}.` : action === "add" ? `${prefix} ${subject.toLowerCase()} ${displayName} to ${to}.` : `${prefix} ${subject.toLowerCase()} ${displayName} from ${from}.`;
+    actions.push({ type: action, kind, name, from, to, text, identityKey: comparisonItemKeys(identityItem, kind).join("||") || normalize(name) });
   };
   baselineEntries.forEach((baseEntry) => {
     let best = null;
     let bestScore = 0;
     currentEntries.forEach((currentEntry, index) => {
       if (usedCurrent.has(index)) return;
-      const score = comparisonItemScore(baseEntry, currentEntry, baseEntry.kind);
+      const score = comparisonItemScore(baseEntry, currentEntry, baseEntry.kind, currentEntries);
       if (score > bestScore) { best = { ...currentEntry, index }; bestScore = score; }
     });
     if (!best) {
@@ -1231,7 +1260,7 @@ function buildComparison() {
     usedCurrent.add(best.index);
     const basePair = pairByRoute.get(baseEntry.route);
     const currentPair = pairByRoute.get(best.route);
-    if (!basePair || !currentPair || basePair.id !== currentPair.id) addAssignmentAction(baseEntry.kind, best.item, comparisonRouteLabel(baseEntry), comparisonRouteLabel(best), "move");
+    if (!basePair || !currentPair || basePair.id !== currentPair.id) addAssignmentAction(baseEntry.kind, best.item, comparisonRouteLabel(baseEntry), comparisonRouteLabel(best), "move", baseEntry.item);
   });
   currentEntries.forEach((currentEntry, index) => {
     if (usedCurrent.has(index)) return;
@@ -1247,13 +1276,18 @@ function buildComparison() {
     if (pair.current) actions.push({ type: "route-add", kind: "route", name: pair.current.route.name, from: "", to: comparisonRouteLabel(pair.current), text: `Create a route named ${pair.current.route.name} in ${pair.current.district.name}.` });
     else actions.push({ type: "route-remove", kind: "route", name: pair.baseline.route.name, from: comparisonRouteLabel(pair.baseline), to: "", text: `Dissolve or remove the ${pair.baseline.route.name} route in ${pair.baseline.district.name}.` });
   });
+  const moveSources = new Set(actions.filter((action) => action.type === "move").flatMap((action) => [
+    `${action.kind}|${action.from}|${action.identityKey}`,
+    `${action.kind}|${action.from}|${normalize(action.name)}`,
+  ]));
+  const compactActions = actions.filter((action) => action.type !== "remove" || (!moveSources.has(`${action.kind}|${action.from}|${action.identityKey}`) && !moveSources.has(`${action.kind}|${action.from}|${normalize(action.name)}`)));
   const summary = {
-    moves: actions.filter((action) => action.type === "move").length,
-    adds: actions.filter((action) => action.type === "add").length,
-    removes: actions.filter((action) => action.type === "remove").length,
-    routes: actions.filter((action) => action.type === "route-add" || action.type === "route-remove" || action.type === "district-move").length,
+    moves: compactActions.filter((action) => action.type === "move").length,
+    adds: compactActions.filter((action) => action.type === "add").length,
+    removes: compactActions.filter((action) => action.type === "remove").length,
+    routes: compactActions.filter((action) => action.type === "route-add" || action.type === "route-remove" || action.type === "district-move").length,
   };
-  return { actions, pairs, summary, missingBaseline: false };
+  return { actions: compactActions, pairs, summary, missingBaseline: false };
 }
 
 function comparisonRouteHtml(pair, side) {
@@ -1540,6 +1574,7 @@ document.addEventListener("click", (event) => {
   }
 });
 els.householdSort.addEventListener("change", () => { state.filters.sort = els.householdSort.value; renderDiagram(); });
+els.collapseHouseholds.addEventListener("change", () => { state.filters.collapseHouseholds = els.collapseHouseholds.checked; renderDiagram(); });
 els.modalCancel.addEventListener("click", closeModal);
 els.modalBackdrop.addEventListener("click", (event) => { if (event.target === els.modalBackdrop) closeModal(); });
 els.mapClose.addEventListener("click", closeMap);
@@ -1613,6 +1648,7 @@ window.addEventListener("beforeunload", (event) => { if (!state.isDirty) return;
 
 render();
 syncHouseholdFilterControl();
+els.collapseHouseholds.checked = Boolean(state.filters.collapseHouseholds);
 updateBaselineStatus();
 updateSaveStatus();
 if (location.hash === "#how-to") setHelpView(true, false);

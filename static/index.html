@@ -92,6 +92,12 @@
             <option value="needs">High needs first</option>
           </select>
         </label>
+        <label class="toggle-field collapse-households-field"><input id="collapse-households" type="checkbox"><span>Collapse households</span></label>
+        <div class="starting-pdf-tool toolbar-starting-pdf-tool">
+          <span class="starting-pdf-status" id="starting-pdf-status">No starting PDF</span>
+          <button class="button button-outline" id="starting-pdf-button" type="button">Load starting PDF</button>
+          <input id="starting-pdf-input" class="visually-hidden" type="file" accept="application/pdf,.pdf">
+        </div>
       </section>
 
       <main class="workspace-grid">
@@ -129,20 +135,6 @@
         </aside>
 
         <section class="diagram-wrap card">
-          <div class="diagram-header">
-            <div>
-              <span class="section-kicker">Drag and drop editor</span>
-              <p class="diagram-help">Move routes between districts, and move people or households between routes. Locked routes reject changes.</p>
-            </div>
-            <div class="diagram-header-tools">
-              <div class="legend"><span><i class="legend-dot"></i> Active route</span><span><i class="legend-dot needs"></i> High needs</span><span>⌘ Locked</span></div>
-              <div class="starting-pdf-tool">
-                <span class="starting-pdf-status" id="starting-pdf-status">No starting PDF</span>
-                <button class="button button-outline" id="starting-pdf-button" type="button">Load starting PDF</button>
-                <input id="starting-pdf-input" class="visually-hidden" type="file" accept="application/pdf,.pdf">
-              </div>
-            </div>
-          </div>
           <div id="empty-state" class="empty-state">
             <div class="empty-orb">✦</div>
             <h2>Load your assignment files to begin</h2>

@@ -454,6 +454,8 @@ h1 { font-size: clamp(24px, 2vw, 32px); }
 .starting-pdf-status { max-width: 190px; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .starting-pdf-status.loaded { color: var(--forest-2); font-weight: 750; }
 .starting-pdf-tool .button { min-height: 30px; padding: 0 10px; font-size: 10px; }
+.toolbar-starting-pdf-tool { flex: 0 0 auto; margin-left: auto; }
+.collapse-households-field { flex: 0 0 auto; }
 .comparison-modal { width: min(1120px, 100%); max-height: min(900px, calc(100vh - 36px)); padding: 0; overflow: auto; }
 .comparison-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 22px 24px 17px; border-bottom: 1px solid var(--line); }
 .comparison-header h2 { margin-top: 5px; font-size: 23px; }
@@ -487,13 +489,12 @@ h1 { font-size: clamp(24px, 2vw, 32px); }
 .comparison-route-heading strong { display: grid; place-items: center; min-width: 22px; height: 22px; border-radius: 7px; color: var(--forest); background: #e6f2eb; font-size: 10px; }
 .comparison-route ul { display: grid; gap: 4px; margin: 8px 0 0; padding: 0 0 0 16px; color: var(--muted); font-size: 10px; line-height: 1.35; }
 .comparison-modal > .modal-actions { padding: 0 24px 21px; }
+.route-row { padding: 1px 7px; }
 @media (max-width: 900px) {
   .topbar { grid-template-columns: minmax(260px, 1fr) minmax(250px, 1fr) auto; }
   .header-actions { grid-column: 1 / -1; justify-content: flex-start; }
-  .diagram-header { flex-direction: column; }
-  .diagram-header-tools { width: 100%; justify-items: stretch; }
-  .legend { justify-content: flex-start; }
   .starting-pdf-tool { justify-content: space-between; }
+  .toolbar-starting-pdf-tool { margin-left: 0; }
 }
 @media (max-width: 680px) {
   .comparison-summary, .comparison-columns { grid-template-columns: 1fr 1fr; }
