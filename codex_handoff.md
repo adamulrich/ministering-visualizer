@@ -44,6 +44,7 @@ The central `state` object in `static/app.js` contains:
   - routes have stable `id`, display `name`, `notes`, `locked`, `ministers[]`, `households[]`, and source metadata.
 - `unassignedMinisters[]`
 - `unassignedHouseholds[]`
+- `baseline` — optional read-only starting-PDF snapshot used to compare a saved working diagram and generate LCR actions.
 - `bucketViews`, `bucketPanels`, `bucketFilters`
 - diagram filters and dirty/save state.
 
@@ -90,6 +91,12 @@ This is intentionally non-destructive: the PDF controls the current route relati
 - Household and minister readiness panels support search, expand/collapse, and fullscreen. Escape exits fullscreen.
 - The diagram supports search, district filtering, multi-select household-count filtering from 0–6, and household sorting by name/high-needs.
 - Browser navigation away from dirty work prompts beforeunload protection.
+
+### Starting-state comparison
+
+- `Load progress` restores the current working diagram, including any saved `baseline` snapshot.
+- `Load starting PDF` parses the original LCR route PDF as a comparison baseline without replacing the working diagram. If the workspace is empty, it seeds both.
+- `Compare & LCR actions` shows starting/current routes side by side and generates move, add, remove, and route-change instructions. `Save progress` includes the baseline and an `LCR Actions` sheet.
 
 ## Export format
 

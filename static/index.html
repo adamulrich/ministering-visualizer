@@ -45,6 +45,7 @@
           <span class="save-status" id="save-status">Saved</span>
           <button class="button button-primary" id="export-button">Save progress</button>
           <button class="button button-quiet" id="load-progress-button">Load progress</button>
+          <button class="button button-quiet" id="compare-button">Compare &amp; LCR actions</button>
           <button class="button button-quiet" id="reset-button">Clear workspace</button>
         </div>
       </header>
@@ -133,7 +134,14 @@
               <span class="section-kicker">Drag and drop editor</span>
               <p class="diagram-help">Move routes between districts, and move people or households between routes. Locked routes reject changes.</p>
             </div>
-            <div class="legend"><span><i class="legend-dot"></i> Active route</span><span><i class="legend-dot needs"></i> High needs</span><span>⌘ Locked</span></div>
+            <div class="diagram-header-tools">
+              <div class="legend"><span><i class="legend-dot"></i> Active route</span><span><i class="legend-dot needs"></i> High needs</span><span>⌘ Locked</span></div>
+              <div class="starting-pdf-tool">
+                <span class="starting-pdf-status" id="starting-pdf-status">No starting PDF</span>
+                <button class="button button-outline" id="starting-pdf-button" type="button">Load starting PDF</button>
+                <input id="starting-pdf-input" class="visually-hidden" type="file" accept="application/pdf,.pdf">
+              </div>
+            </div>
           </div>
           <div id="empty-state" class="empty-state">
             <div class="empty-orb">✦</div>
@@ -165,7 +173,7 @@
           </div></section>
           <section class="help-section" id="help-readiness"><div class="help-section-heading"><span class="section-kicker">Step two</span><h2>Review readiness before placing anyone</h2><p>When you import the PDF, assigned ministers and households appear on the diagram. The workbook supplies the unassigned lists for review.</p></div><div class="help-guidance-grid"><article class="help-card card"><div class="help-icon forest">◎</div><h3>Review every minister</h3><p>Work through the minister list and mark the people who are ready for assignment. Leave anyone who needs follow-up in <strong>Not ready</strong>.</p></article><article class="help-card card"><div class="help-icon warm">H</div><h3>Review every household</h3><p>Choose an assignment preference for each household: <strong>Must</strong>, <strong>Should</strong>, <strong>Nice</strong>, or <strong>No</strong>. A practical order is to prioritize Must households first, then Should and Nice.</p></article><article class="help-card card"><div class="help-icon purple">✓</div><h3>Mark households ready</h3><p>After deciding the preference, mark the households that are ready to place. This keeps the diagram focused on the people and households you are prepared to assign.</p></article></div></section>
           <section class="help-section" id="help-routes"><div class="help-section-heading"><span class="section-kicker">Step three</span><h2>Build and balance the routes</h2><p>Use the diagram as a working board. Drag people and households into routes, move routes between districts, and adjust the mix as you go.</p></div><div class="help-route-list card"><div><strong>Place people and households.</strong><span>Drag ready ministers and households from the left panels into a route.</span></div><div><strong>Balance the districts.</strong><span>Drag a route to another district, or create a new route at the top of a district.</span></div><div><strong>Use the route tools.</strong><span>🗺️ opens the route map, the padlock protects a route, and 📝 opens route notes.</span></div><div><strong>Keep the board manageable.</strong><span>Use search, district filters, household-count filters, and household sorting to focus your view.</span></div></div></section>
-          <section class="help-section" id="help-save"><div class="help-section-heading"><span class="section-kicker">Step four</span><h2>Save progress and continue later</h2><p>Save often while you work. The downloaded progress workbook contains the diagram state, readiness decisions, route notes, and assignments.</p></div><div class="help-save card"><div><h3>Save progress</h3><p>Click <strong>Save progress</strong> to download a new progress workbook. Keep that file as your working copy.</p></div><div><h3>Load progress</h3><p>Return later and use <strong>Load progress</strong> to restore the diagram and continue where you left off.</p></div><div><h3>Refresh the unassigned lists</h3><p>Upload a new unassigned workbook when the lists change. Existing records are matched, current decisions are preserved, and people no longer present are removed from the unassigned buckets unless they are manually retained.</p></div></div></section>
+          <section class="help-section" id="help-save"><div class="help-section-heading"><span class="section-kicker">Step four</span><h2>Save progress, then compare with LCR</h2><p>Save often while you work. The downloaded progress workbook contains the diagram state, readiness decisions, route notes, assignments, and the comparison baseline.</p></div><div class="help-save card"><div><h3>Save progress</h3><p>Click <strong>Save progress</strong> to download a new progress workbook. Keep that file as your working copy.</p></div><div><h3>Load progress</h3><p>Return later and use <strong>Load progress</strong> to restore the diagram and continue where you left off.</p></div><div><h3>Compare changes</h3><p>Load the current workbook, then choose <strong>Load starting PDF</strong> and select the original LCR route-list PDF. Open <strong>Compare &amp; LCR actions</strong> to review and download the changes.</p></div></div></section>
           <section class="help-finish card"><div><span class="section-kicker">Ready when you are</span><h2>Start with the source files, then work left to right.</h2><p>Prepare the PDF and workbook, load them into the visualizer, review readiness, and distribute households into routes.</p></div><a class="button button-primary" href="#" data-close-help>Open the visualizer</a></section>
         </main>
         <footer class="help-footer"><span>Ministering Visualizer</span><a href="#" data-close-help>Back to the assignment diagram</a></footer>
@@ -192,6 +200,22 @@
         <div id="route-map" class="route-map"></div>
         <div class="map-legend"><span><i class="map-legend-dot minister"></i> Ministers</span><span><i class="map-legend-dot household"></i> Households</span><span id="map-counts"></span></div>
       </div>
+    </div>
+    <div id="comparison-backdrop" class="modal-backdrop hidden">
+      <section class="comparison-modal card" role="dialog" aria-modal="true" aria-labelledby="comparison-title">
+        <div class="comparison-header">
+          <div><span class="section-kicker">Starting PDF vs. working diagram</span><h2 id="comparison-title">Compare changes</h2><p id="comparison-subtitle">Load the starting PDF to see the LCR actions needed to reproduce the working diagram.</p></div>
+          <button class="button-icon comparison-close" id="comparison-close" type="button" aria-label="Close comparison">×</button>
+        </div>
+        <div class="comparison-summary" id="comparison-summary"></div>
+        <div class="comparison-actions-bar">
+          <div><span class="section-kicker">LCR action list</span><p>These actions describe assignment changes from the starting PDF to the working diagram.</p></div>
+          <button class="button button-primary" id="download-actions-button" type="button">Download action list</button>
+        </div>
+        <div class="comparison-action-list" id="comparison-action-list"></div>
+        <div class="comparison-columns" id="comparison-columns"></div>
+        <div class="modal-actions"><button class="button button-quiet" id="comparison-close-bottom" type="button">Close</button></div>
+      </section>
     </div>
     <script src="/vendor/leaflet/dist/leaflet.js"></script>
     <script src="/vendor/xlsx-js-style/dist/xlsx.bundle.js"></script>

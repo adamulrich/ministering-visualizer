@@ -12,6 +12,7 @@ const state = {
   bucketFilters: { householdAssign: "all" },
   pdfLoaded: false,
   workbookLoaded: false,
+  baseline: null,
   isDirty: false,
   filters: { search: "", district: "all", households: [], householdsAny: true, sort: "name" },
   nextId: 1,
@@ -54,6 +55,15 @@ const els = {
   ministerSearch: $("minister-search"),
   householdSearch: $("household-search"),
   householdAssignFilter: $("household-assign-filter"),
+  startingPdfButton: $("starting-pdf-button"),
+  startingPdfInput: $("starting-pdf-input"),
+  startingPdfStatus: $("starting-pdf-status"),
+  comparisonBackdrop: $("comparison-backdrop"),
+  comparisonSummary: $("comparison-summary"),
+  comparisonSubtitle: $("comparison-subtitle"),
+  comparisonActionList: $("comparison-action-list"),
+  comparisonColumns: $("comparison-columns"),
+  downloadActionsButton: $("download-actions-button"),
 };
 
 const uid = (prefix) => `${prefix}-${state.nextId++}-${Math.random().toString(36).slice(2, 7)}`;
@@ -61,6 +71,7 @@ const clean = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
 const esc = (value) => clean(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[char]));
 const initial = (value) => clean(value).split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "?";
 const normalize = (value) => clean(value).toLowerCase();
+const deepClone = (value) => JSON.parse(JSON.stringify(value));
 const matches = (value, search) => normalize(value).includes(normalize(search));
 const memberDisplayName = (member) => clean(typeof member === "string" ? member : member?.name).replace(/\s+(Male|Female)\s+\d{1,2}\s+[A-Za-z]+$/i, "").trim();
 function givenNameDisplay(value) {
@@ -116,6 +127,13 @@ function routeCount() { return state.districts.reduce((sum, district) => sum + d
 function allRoutes() { return state.districts.flatMap((district) => district.routes); }
 function allAssignedMinisters() { return allRoutes().flatMap((route) => route.ministers); }
 function allAssignedHouseholds() { return allRoutes().flatMap((route) => route.households); }
+function snapshotDistricts(districts) { return deepClone(Array.isArray(districts) ? districts : []); }
+function baselineLabel() { return state.baseline?.sourceName || "starting PDF"; }
+function updateBaselineStatus() {
+  if (!els.startingPdfStatus) return;
+  els.startingPdfStatus.textContent = state.baseline ? `${baselineLabel()} · ready to compare` : "No starting PDF";
+  els.startingPdfStatus.classList.toggle("loaded", Boolean(state.baseline));
+}
 function ensureStableRouteIds() {
   const routeIds = new Set();
   state.districts.forEach((district) => {
@@ -867,12 +885,17 @@ function restoreSavedState(savedState) {
   state.filters = { search: "", district: "all", households: [], householdsAny: true, sort: "name", ...savedFilters };
   state.filters.households = householdFilterValues(state.filters.households);
   if (!("householdsAny" in savedFilters)) state.filters.householdsAny = !state.filters.households.length;
+  state.baseline = savedState.baseline?.districts ? {
+    sourceName: savedState.baseline.sourceName || "starting PDF",
+    districts: snapshotDistricts(savedState.baseline.districts),
+  } : null;
   els.search.value = state.filters.search;
   syncHouseholdFilterControl();
   els.householdSort.value = state.filters.sort;
   els.householdAssignFilter.value = state.bucketFilters.householdAssign;
   state.pdfLoaded = state.districts.length > 0;
   state.isDirty = false;
+  updateBaselineStatus();
   updateSaveStatus();
 }
 
@@ -1061,8 +1084,10 @@ async function handlePdf(file) {
     const parsedDistricts = await parsePdf(file);
     const hadWorkspace = state.districts.length > 0;
     const summary = hadWorkspace ? mergePdfIntoWorkspace(parsedDistricts) : (() => { state.districts = parsedDistricts; return { preserved: 0, addedItems: parsedDistricts.reduce((sum, district) => sum + district.routes.reduce((routeSum, route) => routeSum + route.ministers.length + route.households.length, 0), 0), addedRoutes: parsedDistricts.reduce((sum, district) => sum + district.routes.length, 0) }; })();
+    if (!hadWorkspace && !state.baseline) state.baseline = { sourceName: file.name, districts: snapshotDistricts(parsedDistricts) };
     state.pdfLoaded = true;
     markDirty();
+    updateBaselineStatus();
     els.pdfStatus.textContent = `${file.name} · ${routeCount()} routes${hadWorkspace ? " refreshed" : ""}`;
     els.pdfStatus.classList.add("loaded");
     toast(hadWorkspace ? `PDF refreshed. Updated routes from the PDF, preserved ${summary.preserved} records and ${summary.movedToUnassigned} records moved to unassigned.` : `Parsed ${routeCount()} routes from the PDF.`);
@@ -1070,6 +1095,226 @@ async function handlePdf(file) {
   }
   catch (error) { console.error(error); els.pdfStatus.textContent = "Could not parse this PDF"; toast(error.message || "PDF parsing failed.", "error"); }
 }
+
+async function handleStartingPdf(file) {
+  els.startingPdfStatus.textContent = "Parsing starting PDF...";
+  try {
+    const parsedDistricts = await parsePdf(file);
+    const hadWorkspace = Boolean(state.districts.length || state.unassignedMinisters.length || state.unassignedHouseholds.length);
+    if (!hadWorkspace) {
+      state.districts = snapshotDistricts(parsedDistricts);
+      state.pdfLoaded = true;
+      els.pdfStatus.textContent = `${file.name} · ${routeCount()} routes`;
+      els.pdfStatus.classList.add("loaded");
+    }
+    state.baseline = { sourceName: file.name, districts: snapshotDistricts(parsedDistricts) };
+    markDirty();
+    updateBaselineStatus();
+    toast(hadWorkspace ? `Starting PDF loaded for comparison. The working diagram was not changed.` : `Starting PDF loaded as the working diagram and comparison baseline.`);
+    render();
+  } catch (error) {
+    console.error(error);
+    updateBaselineStatus();
+    toast(error.message || "Starting PDF parsing failed.", "error");
+  }
+}
+
+function comparisonRouteEntries(districts) {
+  return (districts || []).flatMap((district) => (district.routes || []).map((route) => ({ district, route })));
+}
+
+function comparisonItemKeys(item, kind) {
+  return [...new Set(pdfItemKeys(item, kind).filter(Boolean))];
+}
+
+function comparisonRouteScore(baseEntry, currentEntry) {
+  const baseRoute = baseEntry.route;
+  const currentRoute = currentEntry.route;
+  let score = 0;
+  if (clean(baseRoute.id) && clean(baseRoute.id) === clean(currentRoute.id)) score += 10000;
+  if (normalize(baseRoute.name) && normalize(baseRoute.name) === normalize(currentRoute.name)) score += 500;
+  if (normalize(baseEntry.district.name) === normalize(currentEntry.district.name)) score += 4;
+  const ministerNames = new Set(currentRoute.ministers.map((item) => normalize(item.name)).filter(Boolean));
+  score += baseRoute.ministers.filter((item) => ministerNames.has(normalize(item.name))).length * 100;
+  const currentHouseholdKeys = new Set(currentRoute.households.flatMap((item) => comparisonItemKeys(item, "household")));
+  score += baseRoute.households.filter((item) => comparisonItemKeys(item, "household").some((key) => currentHouseholdKeys.has(key))).length * 12;
+  return score;
+}
+
+function buildComparisonRoutePairs(baselineDistricts, currentDistricts) {
+  const currentEntries = comparisonRouteEntries(currentDistricts);
+  const usedCurrent = new Set();
+  const pairs = [];
+  comparisonRouteEntries(baselineDistricts).forEach((baseEntry) => {
+    let best = null;
+    let bestScore = 0;
+    currentEntries.forEach((currentEntry, index) => {
+      if (usedCurrent.has(index)) return;
+      const score = comparisonRouteScore(baseEntry, currentEntry);
+      if (score > bestScore) { best = { ...currentEntry, index }; bestScore = score; }
+    });
+    if (best && bestScore > 0) {
+      usedCurrent.add(best.index);
+      pairs.push({ id: `pair-${pairs.length + 1}`, baseline: baseEntry, current: best });
+    } else pairs.push({ id: `pair-${pairs.length + 1}`, baseline: baseEntry, current: null });
+  });
+  currentEntries.forEach((currentEntry, index) => { if (!usedCurrent.has(index)) pairs.push({ id: `pair-${pairs.length + 1}`, baseline: null, current: { ...currentEntry, index } }); });
+  return pairs;
+}
+
+function comparisonItemScore(baseEntry, currentEntry, kind) {
+  const baseItem = baseEntry.item;
+  const currentItem = currentEntry.item;
+  if (baseEntry.kind !== kind || currentEntry.kind !== kind) return 0;
+  const baseKeys = comparisonItemKeys(baseItem, kind);
+  const currentKeys = new Set(comparisonItemKeys(currentItem, kind));
+  const shared = baseKeys.filter((key) => currentKeys.has(key));
+  if (!shared.length) return 0;
+  let score = shared.length;
+  if (normalize(baseItem.name) && normalize(baseItem.name) === normalize(currentItem.name)) score += 1000;
+  if (normalize(baseItem.address) && normalize(baseItem.address) === normalize(currentItem.address)) score += 300;
+  if (kind === "household") {
+    const baseMembers = (baseItem.members || []).map((member) => normalize(member.name)).filter(Boolean).sort().join("|");
+    const currentMembers = (currentItem.members || []).map((member) => normalize(member.name)).filter(Boolean).sort().join("|");
+    if (baseMembers && baseMembers === currentMembers) score += 700;
+  }
+  return score;
+}
+
+function comparisonEntityEntries(districts) {
+  return comparisonRouteEntries(districts).flatMap(({ district, route }) => [
+    ...route.ministers.map((item) => ({ item, kind: "minister", district, route })),
+    ...route.households.map((item) => ({ item, kind: "household", district, route })),
+  ]);
+}
+
+function comparisonRouteLabel(entry) {
+  if (!entry) return "Unassigned";
+  return `${entry.district.name} · ${entry.route.name}`;
+}
+
+function comparisonPersonLabel(entry) {
+  return entry.kind === "household" ? (entry.item.name || householdFirstNamesDisplay(entry.item)) : (entry.item.name || "Unnamed minister");
+}
+
+function buildComparison() {
+  if (!state.baseline?.districts?.length) return { actions: [], pairs: [], summary: { moves: 0, adds: 0, removes: 0, routes: 0 }, missingBaseline: true };
+  const baselineEntries = comparisonEntityEntries(state.baseline.districts);
+  const currentEntries = comparisonEntityEntries(state.districts);
+  const pairs = buildComparisonRoutePairs(state.baseline.districts, state.districts);
+  const pairByRoute = new Map();
+  pairs.forEach((pair) => {
+    if (pair.baseline) pairByRoute.set(pair.baseline.route, pair);
+    if (pair.current) pairByRoute.set(pair.current.route, pair);
+  });
+  const usedCurrent = new Set();
+  const actions = [];
+  const addAssignmentAction = (kind, item, from, to, action) => {
+    const subject = kind === "household" ? "Household" : "Minister";
+    const name = item.name || "Unnamed";
+    const prefix = action === "move" ? "Move" : action === "add" ? "Add" : "Remove";
+    const text = action === "move" ? `${prefix} ${subject.toLowerCase()} ${name} from ${from} to ${to}.` : action === "add" ? `${prefix} ${subject.toLowerCase()} ${name} to ${to}.` : `${prefix} ${subject.toLowerCase()} ${name} from ${from}.`;
+    actions.push({ type: action, kind, name, from, to, text });
+  };
+  baselineEntries.forEach((baseEntry) => {
+    let best = null;
+    let bestScore = 0;
+    currentEntries.forEach((currentEntry, index) => {
+      if (usedCurrent.has(index)) return;
+      const score = comparisonItemScore(baseEntry, currentEntry, baseEntry.kind);
+      if (score > bestScore) { best = { ...currentEntry, index }; bestScore = score; }
+    });
+    if (!best) {
+      addAssignmentAction(baseEntry.kind, baseEntry.item, comparisonRouteLabel(baseEntry), "Unassigned", "remove");
+      return;
+    }
+    usedCurrent.add(best.index);
+    const basePair = pairByRoute.get(baseEntry.route);
+    const currentPair = pairByRoute.get(best.route);
+    if (!basePair || !currentPair || basePair.id !== currentPair.id) addAssignmentAction(baseEntry.kind, best.item, comparisonRouteLabel(baseEntry), comparisonRouteLabel(best), "move");
+  });
+  currentEntries.forEach((currentEntry, index) => {
+    if (usedCurrent.has(index)) return;
+    addAssignmentAction(currentEntry.kind, currentEntry.item, "Unassigned", comparisonRouteLabel(currentEntry), "add");
+  });
+  pairs.forEach((pair) => {
+    if (pair.baseline && pair.current && normalize(pair.baseline.district.name) !== normalize(pair.current.district.name)) {
+      actions.push({ type: "district-move", kind: "route", name: pair.current.route.name, from: pair.baseline.district.name, to: pair.current.district.name, text: `Move route ${pair.current.route.name} from ${pair.baseline.district.name} to ${pair.current.district.name}.` });
+    }
+  });
+  const unmatchedRoutes = pairs.filter((pair) => !pair.baseline || !pair.current);
+  unmatchedRoutes.forEach((pair) => {
+    if (pair.current) actions.push({ type: "route-add", kind: "route", name: pair.current.route.name, from: "", to: comparisonRouteLabel(pair.current), text: `Create a route named ${pair.current.route.name} in ${pair.current.district.name}.` });
+    else actions.push({ type: "route-remove", kind: "route", name: pair.baseline.route.name, from: comparisonRouteLabel(pair.baseline), to: "", text: `Dissolve or remove the ${pair.baseline.route.name} route in ${pair.baseline.district.name}.` });
+  });
+  const summary = {
+    moves: actions.filter((action) => action.type === "move").length,
+    adds: actions.filter((action) => action.type === "add").length,
+    removes: actions.filter((action) => action.type === "remove").length,
+    routes: actions.filter((action) => action.type === "route-add" || action.type === "route-remove" || action.type === "district-move").length,
+  };
+  return { actions, pairs, summary, missingBaseline: false };
+}
+
+function comparisonRouteHtml(pair, side) {
+  const entry = pair[side];
+  if (!entry) return `<article class="comparison-route comparison-route-missing"><h4>${side === "baseline" ? "Route no longer present" : "New route"}</h4><p>${side === "baseline" ? esc(pair.baseline?.route.name || "Unnamed route") : esc(pair.current?.route.name || "Unnamed route")}</p></article>`;
+  const route = entry.route;
+  const district = entry.district;
+  const items = [...route.ministers.map((item) => `Minister · ${esc(item.name)}`), ...route.households.map((item) => `Household · ${esc(item.name)}`)];
+  return `<article class="comparison-route"><div class="comparison-route-heading"><div><span>${esc(district.name)}</span><h4>${esc(route.name)}</h4></div><strong>${route.ministers.length + route.households.length}</strong></div><ul>${items.length ? items.map((item) => `<li>${item}</li>`).join("") : "<li>Empty route</li>"}</ul></article>`;
+}
+
+function renderComparison() {
+  const comparison = buildComparison();
+  if (comparison.missingBaseline) {
+    els.comparisonSubtitle.textContent = "Load the starting PDF to see the LCR actions needed to reproduce the working diagram.";
+    els.comparisonSummary.innerHTML = `<div class="comparison-empty"><strong>No starting PDF loaded</strong><span>Use “Load starting PDF” and choose the original LCR route-list PDF. It will be used only as the comparison baseline.</span></div>`;
+    els.comparisonActionList.innerHTML = "";
+    els.comparisonColumns.innerHTML = "";
+    return comparison;
+  }
+  els.comparisonSubtitle.textContent = `Comparing ${baselineLabel()} with the current working diagram.`;
+  els.comparisonSummary.innerHTML = [
+    [comparison.summary.moves, "moves"],
+    [comparison.summary.adds, "new assignments"],
+    [comparison.summary.removes, "removed assignments"],
+    [comparison.summary.routes, "route changes"],
+  ].map(([value, label]) => `<div class="comparison-stat"><strong>${value}</strong><span>${label}</span></div>`).join("");
+  els.comparisonActionList.innerHTML = comparison.actions.length ? `<ol>${comparison.actions.map((action) => `<li><span class="comparison-action-type ${action.type}">${action.type.replace("route-", "route ")}</span><span>${esc(action.text)}</span></li>`).join("")}</ol>` : `<div class="comparison-empty"><strong>No LCR assignment changes</strong><span>The working diagram already matches the starting PDF.</span></div>`;
+  els.comparisonColumns.innerHTML = `<div class="comparison-column"><div class="comparison-column-heading"><span class="section-kicker">Starting PDF</span><strong>${esc(baselineLabel())}</strong></div>${comparison.pairs.filter((pair) => pair.baseline).map((pair) => comparisonRouteHtml(pair, "baseline")).join("")}</div><div class="comparison-column"><div class="comparison-column-heading"><span class="section-kicker">Working diagram</span><strong>Current state</strong></div>${comparison.pairs.filter((pair) => pair.current).map((pair) => comparisonRouteHtml(pair, "current")).join("")}</div>`;
+  return comparison;
+}
+
+function openComparison() {
+  renderComparison();
+  els.comparisonBackdrop.classList.remove("hidden");
+}
+
+function closeComparison() { els.comparisonBackdrop.classList.add("hidden"); }
+
+function downloadComparisonActions() {
+  const comparison = buildComparison();
+  if (comparison.missingBaseline) { toast("Load the starting PDF before downloading LCR actions.", "error"); return; }
+  const lines = [
+    "Ministering Visualizer — LCR action list",
+    `Starting PDF: ${baselineLabel()}`,
+    `Generated: ${new Date().toLocaleString()}`,
+    "",
+    ...(comparison.actions.length ? comparison.actions.map((action, index) => `${index + 1}. ${action.text}`) : ["No LCR assignment changes. The working diagram matches the starting PDF."]),
+  ];
+  const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "lcr-actions.txt";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast("LCR action list downloaded.");
+}
+
 async function handleWorkbook(file, restoreProgress = false) {
   els.xlsxStatus.textContent = "Reading workbook...";
   try {
@@ -1198,6 +1443,7 @@ function downloadWorkbook() {
     districts: state.districts,
     unassignedMinisters: state.unassignedMinisters,
     unassignedHouseholds: state.unassignedHouseholds,
+    baseline: state.baseline ? { sourceName: state.baseline.sourceName, districts: state.baseline.districts } : null,
     bucketViews: state.bucketViews,
     bucketPanels: state.bucketPanels,
     bucketFilters: state.bucketFilters,
@@ -1207,6 +1453,11 @@ function downloadWorkbook() {
   const progressRows = [];
   for (let index = 0; index < serializedState.length; index += 30000) progressRows.push({ State: serializedState.slice(index, index + 30000) });
   spreadsheetLib.utils.book_append_sheet(workbook, spreadsheetLib.utils.json_to_sheet(progressRows), "Progress");
+  const comparison = buildComparison();
+  const actionRows = comparison.missingBaseline
+    ? [{ Type: "Setup", Action: "Load the starting PDF in the comparison control before generating LCR actions." }]
+    : (comparison.actions.length ? comparison.actions.map((action) => ({ Type: action.type, Category: action.kind, Action: action.text, From: action.from, To: action.to })) : [{ Type: "None", Category: "", Action: "No LCR assignment changes. The working diagram matches the starting PDF.", From: "", To: "" }]);
+  spreadsheetLib.utils.book_append_sheet(workbook, spreadsheetLib.utils.json_to_sheet(actionRows, { header: ["Type", "Category", "Action", "From", "To"] }), "LCR Actions");
   styleExportSheet(workbook.Sheets.Assignments, {
     widths: [15, 26, 42, 10, 34, 26, 12, 34, 12, 48, 24],
     centerColumns: [3, 6, 8],
@@ -1234,22 +1485,33 @@ function downloadWorkbook() {
     widths: [36],
     tabColor: "8A9891",
   });
+  styleExportSheet(workbook.Sheets["LCR Actions"], {
+    widths: [16, 16, 72, 36, 36],
+    tabColor: "C28A46",
+  });
   if (!saveWorkbookFile(workbook)) return;
   state.isDirty = false;
   updateSaveStatus();
   toast("Progress saved to workbook.");
 }
 
-function resetWorkspace() { const hadData = state.districts.length || state.unassignedMinisters.length || state.unassignedHouseholds.length; state.districts = []; state.unassignedMinisters = []; state.unassignedHouseholds = []; state.pdfLoaded = false; state.workbookLoaded = false; if (hadData) markDirty(); else { state.isDirty = false; updateSaveStatus(); } els.pdfStatus.textContent = "No PDF loaded"; els.xlsxStatus.textContent = "No workbook loaded"; els.pdfStatus.classList.remove("loaded"); els.xlsxStatus.classList.remove("loaded"); render(); toast("Workspace cleared."); }
+function resetWorkspace() { const hadData = state.districts.length || state.unassignedMinisters.length || state.unassignedHouseholds.length || state.baseline; state.districts = []; state.unassignedMinisters = []; state.unassignedHouseholds = []; state.baseline = null; state.pdfLoaded = false; state.workbookLoaded = false; if (hadData) markDirty(); else { state.isDirty = false; updateSaveStatus(); } els.pdfStatus.textContent = "No PDF loaded"; els.xlsxStatus.textContent = "No workbook loaded"; els.pdfStatus.classList.remove("loaded"); els.xlsxStatus.classList.remove("loaded"); updateBaselineStatus(); render(); toast("Workspace cleared."); }
 
 function bindFileDrop(dropzone, input, handler) { dropzone.addEventListener("dragover", (event) => { event.preventDefault(); dropzone.classList.add("is-dragover"); }); dropzone.addEventListener("dragleave", () => dropzone.classList.remove("is-dragover")); dropzone.addEventListener("drop", (event) => { event.preventDefault(); dropzone.classList.remove("is-dragover"); const file = event.dataTransfer.files[0]; if (file) handler(file); }); input.addEventListener("change", () => { if (input.files[0]) handler(input.files[0]); }); }
 
 document.querySelectorAll("[data-file-target]").forEach((button) => button.addEventListener("click", () => $(button.dataset.fileTarget).click()));
 bindFileDrop(els.pdfDropzone, els.pdfInput, handlePdf);
 bindFileDrop(els.xlsxDropzone, els.xlsxInput, handleWorkbook);
+els.startingPdfButton.addEventListener("click", () => els.startingPdfInput.click());
+els.startingPdfInput.addEventListener("change", () => { if (els.startingPdfInput.files[0]) handleStartingPdf(els.startingPdfInput.files[0]); });
 $("load-progress-button").addEventListener("click", () => els.progressInput.click());
 els.progressInput.addEventListener("change", () => { if (els.progressInput.files[0]) handleWorkbook(els.progressInput.files[0], true); });
 $("export-button").addEventListener("click", downloadWorkbook);
+$("compare-button").addEventListener("click", openComparison);
+$("comparison-close").addEventListener("click", closeComparison);
+$("comparison-close-bottom").addEventListener("click", closeComparison);
+$("download-actions-button").addEventListener("click", downloadComparisonActions);
+els.comparisonBackdrop.addEventListener("click", (event) => { if (event.target === els.comparisonBackdrop) closeComparison(); });
 $("reset-button").addEventListener("click", openClearWorkspace);
 els.search.addEventListener("input", () => { state.filters.search = els.search.value; renderDiagram(); });
 els.district.addEventListener("change", () => { state.filters.district = els.district.value; renderDiagram(); });
@@ -1343,6 +1605,7 @@ window.addEventListener("popstate", () => setHelpView(location.hash === "#how-to
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else if (els.comparisonBackdrop && !els.comparisonBackdrop.classList.contains("hidden")) closeComparison();
   else if (helpLightbox && !helpLightbox.classList.contains("hidden")) closeHelpLightbox();
   else if (helpView && !helpView.classList.contains("hidden")) setHelpView(false);
 });
@@ -1350,5 +1613,6 @@ window.addEventListener("beforeunload", (event) => { if (!state.isDirty) return;
 
 render();
 syncHouseholdFilterControl();
+updateBaselineStatus();
 updateSaveStatus();
 if (location.hash === "#how-to") setHelpView(true, false);
