@@ -1175,7 +1175,7 @@ function buildComparisonRoutePairs(baselineDistricts, currentDistricts) {
   return pairs;
 }
 
-function comparisonItemScore(baseEntry, currentEntry, kind, currentEntries = []) {
+function comparisonItemScore(baseEntry, currentEntry, kind, currentEntries = [], baselineEntries = []) {
   const baseItem = baseEntry.item;
   const currentItem = currentEntry.item;
   if (baseEntry.kind !== kind || currentEntry.kind !== kind) return 0;
@@ -1193,7 +1193,10 @@ function comparisonItemScore(baseEntry, currentEntry, kind, currentEntries = [])
     const currentMembers = (currentItem.members || []).map((member) => normalize(member.name)).filter(Boolean).sort().join("|");
     if (baseMembers && baseMembers === currentMembers) score += 7000;
   }
-  const duplicateName = sameName && currentEntries.filter((entry) => entry.kind === kind && normalize(entry.item.name) === normalize(baseItem.name)).length > 1;
+  const duplicateName = sameName && (
+    currentEntries.filter((entry) => entry.kind === kind && normalize(entry.item.name) === normalize(baseItem.name)).length > 1
+    || baselineEntries.filter((entry) => entry.kind === kind && normalize(entry.item.name) === normalize(baseItem.name)).length > 1
+  );
   if (duplicateName && !sameAddress && !(kind === "household" && baseItem.members?.length && currentItem.members?.length && baseItem.members.map((member) => normalize(member.name)).sort().join("|") === currentItem.members.map((member) => normalize(member.name)).sort().join("|"))) return 0;
   return score;
 }
@@ -1250,7 +1253,7 @@ function buildComparison() {
     let bestScore = 0;
     currentEntries.forEach((currentEntry, index) => {
       if (usedCurrent.has(index)) return;
-      const score = comparisonItemScore(baseEntry, currentEntry, baseEntry.kind, currentEntries);
+      const score = comparisonItemScore(baseEntry, currentEntry, baseEntry.kind, currentEntries, baselineEntries);
       if (score > bestScore) { best = { ...currentEntry, index }; bestScore = score; }
     });
     if (!best) {
